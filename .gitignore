@@ -7,6 +7,8 @@ all data/
 tile_env/
 climate_venv/
 __pycache__/
+.vscode/
+scratch/
 
 # Old dynamic caches/scripts (clean project only)
 tiles/
