@@ -262,14 +262,15 @@ function updatePopupMarkerVisibility() {
 map.on('move', updatePopupMarkerVisibility);
 map.on('render', updatePopupMarkerVisibility);
 
-// Rotate map camera bearing when scrolling horizontally (if enabled) or when holding Shift while scrolling
+// Rotate map camera bearing when scrolling horizontally or holding Shift while scrolling (if enabled)
 map.getCanvas().addEventListener('wheel', (e) => {
+  if (!isScrollRotationEnabled()) return;
   if (e.shiftKey) {
     const bearing = map.getBearing();
     map.setBearing(bearing - e.deltaY * 0.15);
     e.preventDefault();
     e.stopPropagation();
-  } else if (e.deltaX !== 0 && isScrollRotationEnabled()) {
+  } else if (e.deltaX !== 0) {
     const bearing = map.getBearing();
     map.setBearing(bearing - e.deltaX * 0.15);
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
