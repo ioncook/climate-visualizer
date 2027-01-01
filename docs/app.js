@@ -1201,6 +1201,7 @@ function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId
       selectEl.dispatchEvent(new Event('change'));
     }
     syncBtn();
+    menu.querySelectorAll('.era-menu-item.sub-open').forEach(el => el.classList.remove('sub-open'));
     wrap.classList.remove('open');
   };
 
@@ -1237,6 +1238,12 @@ function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId
     const item = e.target.closest('.era-menu-item');
     if (!item) return;
     if (item.dataset.period) {
+      if (window.innerWidth < 600) {
+        const wasOpen = item.classList.contains('sub-open');
+        menu.querySelectorAll('.era-menu-item.sub-open').forEach(el => el.classList.remove('sub-open'));
+        if (!wasOpen) item.classList.add('sub-open');
+        return;
+      }
       const ssp = getPreferredFutureSsp(otherSelectEl);
       setVal(`${item.dataset.period}/${ssp}`);
     } else if (item.dataset.value) {
@@ -1269,6 +1276,7 @@ function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId
 
 document.addEventListener('click', () => {
   document.querySelectorAll('.era-dropdown-wrap.open').forEach(w => w.classList.remove('open'));
+  document.querySelectorAll('.era-menu-item.sub-open').forEach(el => el.classList.remove('sub-open'));
 });
 
 initCascadingEraDropdown(eraSelect, compareSelect, 'era-dropdown-wrap', 'era-dropdown-btn', 'era-dropdown-menu', false);

@@ -744,6 +744,40 @@ body.nav-nw .maplibregl-canvas {
     display: flex !important;
   }
 
+  .era-dropdown-btn {
+    width: 85px;
+    padding: 5px 16px 5px 6px;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .era-dropdown-btn::after {
+    right: 5px;
+    font-size: 9px;
+  }
+
+  .era-dropdown-menu {
+    width: 150px;
+  }
+
+  #compare-dropdown-wrap .era-dropdown-menu {
+    left: auto;
+    right: 0;
+  }
+
+  #scroll-rotation-row {
+    display: none !important;
+  }
+
+  .era-menu-item.has-sub:hover > .era-submenu {
+    display: none;
+  }
+
+  .era-menu-item.has-sub.sub-open > .era-submenu {
+    display: block;
+  }
+
   .controls {
     gap: 5px !important;
   }
