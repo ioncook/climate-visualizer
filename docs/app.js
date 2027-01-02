@@ -967,7 +967,7 @@ function buildTileCoordLUTs(z, x, y) {
 }
 
 const _tileWorker = (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined')
-  ? new Worker('tile-worker.js?v=2')
+  ? new Worker('tile-worker.js?v=5')
   : null;
 let _tileReqId = 0;
 const _tilePending = new Map();
@@ -1101,12 +1101,11 @@ maplibregl.addProtocol('climate', async (params, abortController) => {
             ? 120 * (1 - Math.min(1, diffF / 8.0))
             : 120 + 120 * Math.min(1, Math.abs(diffF) / 4.0);
         } else if (type === 'precip') {
-          const p1 = g1[gi] * 0.1, p2 = g2[gi] * 0.1;
-          const diffPct = (p2 - p1) / Math.max(Math.abs(p1), 1.0) * 100.0;
-          if (Math.abs(diffPct) >= 1.0) {
-            const norm = Math.min(1, Math.log10(Math.abs(diffPct) + 1.0) / 2.0);
-            hue = diffPct > 0 ? 120 + 120 * norm : 120 * (1 - norm);
-          }
+          const isAnnual = m === '12';
+          const p1 = g1[gi] * (isAnnual ? 1.2 : 0.1), p2 = g2[gi] * (isAnnual ? 1.2 : 0.1);
+          const diffPct = (p2 - p1) / Math.max(Math.abs(p1), isAnnual ? 50.0 : 15.0) * 100.0;
+          const norm = Math.min(1, Math.abs(diffPct) / 50.0);
+          hue = diffPct >= 0 ? 120 + 120 * norm : 120 * (1 - norm);
         } else {
           // Circular month shift (-6..+6 months) using MONTH_EXTREME_RGB with July (idx 6) = 0 (no change)
           const diff = ((g2[gi] - g1[gi] + 18) % 12) - 6;
@@ -1179,8 +1178,14 @@ function populateHiddenFutureOptions(selectEl) {
   });
 }
 
-function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId, includeNone) {
+function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId, includeNone, urlParamKey) {
   populateHiddenFutureOptions(selectEl);
+  if (urlParamKey && urlParams.get(urlParamKey)) {
+    const uv = urlParams.get(urlParamKey);
+    if (Array.from(selectEl.options).some(o => o.value === uv)) {
+      selectEl.value = uv;
+    }
+  }
   const wrap = document.getElementById(wrapId);
   const btn = document.getElementById(btnId);
   const menu = document.getElementById(menuId);
@@ -1251,22 +1256,27 @@ function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId
     }
   });
 
-  // Wheel scrolling over the button steps through periods, inheriting the other future SSP if comparing two future sets
+  // Wheel scrolling over the button steps through periods, skipping the option selected in the other dropdown
   const slots = includeNone ? ['none', ...ALL_PERIOD_SLOTS] : [...ALL_PERIOD_SLOTS];
+  const resolveSlotVal = (slot) => FUTURE_PERIODS.includes(slot)
+    ? `${slot}/${getPreferredFutureSsp(otherSelectEl)}`
+    : slot;
   btn.addEventListener('wheel', (e) => {
     e.preventDefault();
     const curBase = selectEl.value.split('/')[0];
     let idx = slots.indexOf(curBase);
     if (idx < 0) idx = 0;
     const dir = e.deltaY > 0 ? 1 : -1;
-    const nextIdx = Math.max(0, Math.min(slots.length - 1, idx + dir));
-    if (nextIdx === idx) return;
-    const nextSlot = slots[nextIdx];
-    if (FUTURE_PERIODS.includes(nextSlot)) {
-      const ssp = getPreferredFutureSsp(otherSelectEl);
-      setVal(`${nextSlot}/${ssp}`);
-    } else {
-      setVal(nextSlot);
+    let nextIdx = idx + dir;
+    while (nextIdx >= 0 && nextIdx < slots.length) {
+      const nextSlot = slots[nextIdx];
+      const nextVal = resolveSlotVal(nextSlot);
+      if (nextSlot !== 'none' && otherSelectEl && nextVal === otherSelectEl.value) {
+        nextIdx += dir;
+        continue;
+      }
+      setVal(nextVal);
+      break;
     }
   }, { passive: false });
 
@@ -1279,8 +1289,8 @@ document.addEventListener('click', () => {
   document.querySelectorAll('.era-menu-item.sub-open').forEach(el => el.classList.remove('sub-open'));
 });
 
-initCascadingEraDropdown(eraSelect, compareSelect, 'era-dropdown-wrap', 'era-dropdown-btn', 'era-dropdown-menu', false);
-initCascadingEraDropdown(compareSelect, eraSelect, 'compare-dropdown-wrap', 'compare-dropdown-btn', 'compare-dropdown-menu', true);
+initCascadingEraDropdown(eraSelect, compareSelect, 'era-dropdown-wrap', 'era-dropdown-btn', 'era-dropdown-menu', false, 'era');
+initCascadingEraDropdown(compareSelect, eraSelect, 'compare-dropdown-wrap', 'compare-dropdown-btn', 'compare-dropdown-menu', true, 'comp');
 
 let _layerGen = 0;
 function updateLayers() {
@@ -1367,7 +1377,7 @@ function updateLegend(type, isCompare) {
       `;
     } else contentEl.innerHTML = `<div style="font-size:10px; color:#888;">Color indicates climate zone classification</div>`;
   } else if (type === 'temp') {
-    titleEl.innerText = isCompare ? "Temperature Change" : `${mText} Average Temperature`;
+    titleEl.innerText = isCompare ? `${mText} Temperature Change` : `${mText} Average Temperature`;
     const t1 = isMetric ? "-2.2°C" : "-4°F";
     const t2 = isMetric ? "+4.4°C" : "+8°F";
     const tMin = isMetric ? "-40°C" : "-40°F";
@@ -1393,7 +1403,7 @@ function updateLegend(type, isCompare) {
       <div class="legend-labels"><span>${isCompare ? t1 : tMin}</span><span>${tMid}</span><span>${isCompare ? t2 : tMax}</span></div>
     `;
   } else if (type === 'precip') {
-    titleEl.innerText = isCompare ? "Precipitation Change" : `${mText} Average Precipitation`;
+    titleEl.innerText = isCompare ? `${mText} Precipitation Change` : `${mText} Average Precipitation`;
     if (isCompare) {
       contentEl.innerHTML = `
         <div class="gradient-bar" style="background: linear-gradient(to right, hsl(0, 100%, 50%), hsl(60, 100%, 50%), hsl(120, 100%, 50%), hsl(180, 100%, 50%), hsl(240, 100%, 50%));"></div>
@@ -2071,13 +2081,13 @@ function buildPopupHtml(item) {
       return `hsl(${tHue}, 100%, ${lightness})`;
     };
     const getComparePrecipColor = (dP) => {
-      const pMag = Math.min(Math.log10(Math.abs(dP) + 1) / 2.0, 1);
+      const pMag = Math.min(Math.abs(dP) / 50.0, 1);
       const pHue = dP >= 0 ? 120 + 120 * pMag : 120 * (1 - pMag);
       return `hsl(${pHue}, 100%, ${lightness})`;
     };
 
     const annDT = avgT2 - avgT1;
-    const annDP = ((totalP2 - totalP1) / Math.max(totalP1, 1)) * 100;
+    const annDP = ((totalP2 - totalP1) / Math.max(totalP1, 50.0)) * 100;
 
     html += `
       <table style="width:100%; font-size:11px; border-collapse:collapse; text-align:center;">
@@ -2104,7 +2114,7 @@ function buildPopupHtml(item) {
         <tr style="cursor: pointer;" onclick="setLayer('precip', 12)">
           <td style="text-align:left; color:var(--text-dim); font-weight:bold; padding:2px 0;">P</td>
           ${d1.p.map((p1, i) => {
-      const dP = ((d2.p[i] - p1) / Math.max(p1, 1)) * 100;
+      const dP = ((d2.p[i] - p1) / Math.max(p1, 15.0)) * 100;
       const txt = `${dP > 0 ? '+' : ''}${Math.round(dP)}%`;
       return `<td style="color:${getComparePrecipColor(dP)}; font-weight:bold; text-decoration:underline; cursor:pointer; padding:0 1.5px;" onclick="event.stopPropagation(); setLayer('precip', ${i})">${txt}</td>`;
     }).join('')}
@@ -2156,6 +2166,22 @@ function buildPopupHtml(item) {
   return html;
 }
 
+function fitMobilePopupTable(popup) {
+  if (window.innerWidth >= 600 || !popup) return;
+  const popupEl = popup.getElement ? popup.getElement() : popup._container;
+  if (!popupEl) return;
+  const content = popupEl.querySelector('.maplibregl-popup-content');
+  const table = popupEl.querySelector('table');
+  if (!content || !table) return;
+  let size = 11;
+  table.style.fontSize = size + 'px';
+  const maxW = content.clientWidth - 20;
+  while (table.scrollWidth > maxW && size > 7) {
+    size -= 0.5;
+    table.style.fontSize = size + 'px';
+  }
+}
+
 function showPopupForItem(item) {
   const isMobile = window.innerWidth < 600;
   const multiEnabled = isMultiPopupEnabled();
@@ -2163,13 +2189,14 @@ function showPopupForItem(item) {
 
   if (item.popup && item.popup.isOpen()) {
     item.popup.setLngLat([item.latLng.lng, item.latLng.lat]).setHTML(html);
+    if (isMobile) fitMobilePopupTable(item.popup);
   } else {
     if (!multiEnabled) {
       clearAllPopups();
     }
 
     const popup = new maplibregl.Popup({
-      maxWidth: '450px',
+      maxWidth: '580px',
       className: 'climate-popup',
       anchor: 'bottom',
       autoPan: false,
@@ -2203,6 +2230,7 @@ function showPopupForItem(item) {
 
     const popupEl = popup.getElement ? popup.getElement() : popup._container;
     if (isMobile && popupEl) {
+      fitMobilePopupTable(popup);
       setupMobilePullDown(popup, popupEl);
     }
 
@@ -2240,6 +2268,7 @@ function updateAllPopups() {
   activePopups.forEach(item => {
     if (item.popup && item.popup.isOpen()) {
       item.popup.setHTML(buildPopupHtml(item));
+      fitMobilePopupTable(item.popup);
     }
   });
 }
@@ -2620,12 +2649,11 @@ map.on('render', () => {
 
   let nextDir = '';
   if (dx !== 0 || dy !== 0) {
-    if (dx === 0) nextDir = dy > 0 ? 's' : 'n';
-    else if (dy === 0) nextDir = dx > 0 ? 'e' : 'w';
-    else { if (dx > 0) nextDir = dy > 0 ? 'se' : 'ne'; else nextDir = dy > 0 ? 'sw' : 'nw'; }
+    if (Math.abs(dy) >= Math.abs(dx)) nextDir = dy > 0 ? 's' : 'n';
+    else nextDir = dx > 0 ? 'e' : 'w';
   }
   if (nextDir !== currentNavDir) {
-    ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].forEach(d => document.body.classList.remove('nav-' + d));
+    ['n', 'e', 's', 'w'].forEach(d => document.body.classList.remove('nav-' + d));
     if (nextDir) document.body.classList.add('nav-' + nextDir);
     currentNavDir = nextDir;
   }

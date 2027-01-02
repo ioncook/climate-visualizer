@@ -311,12 +311,11 @@ self.onmessage = async (e) => {
               ? 120 * (1 - Math.min(1, diffF / 8.0))
               : 120 + 120 * Math.min(1, Math.abs(diffF) / 4.0);
           } else {
-            const p1 = g1[gi] * 0.1, p2 = g2[gi] * 0.1;
-            const diffPct = (p2 - p1) / Math.max(Math.abs(p1), 1.0) * 100.0;
-            if (Math.abs(diffPct) >= 1.0) {
-              const norm = Math.min(1, Math.log10(Math.abs(diffPct) + 1.0) / 2.0);
-              hue = diffPct > 0 ? 120 + 120 * norm : 120 * (1 - norm);
-            }
+            const isAnnual = m === '12';
+            const p1 = g1[gi] * (isAnnual ? 1.2 : 0.1), p2 = g2[gi] * (isAnnual ? 1.2 : 0.1);
+            const diffPct = (p2 - p1) / Math.max(Math.abs(p1), isAnnual ? 50.0 : 15.0) * 100.0;
+            const norm = Math.min(1, Math.abs(diffPct) / 50.0);
+            hue = diffPct >= 0 ? 120 + 120 * norm : 120 * (1 - norm);
           }
           const hi = Math.max(0, Math.min(360, Math.round(hue))) * 3;
           out[o] = HUE_50_LUT[hi]; out[o + 1] = HUE_50_LUT[hi + 1]; out[o + 2] = HUE_50_LUT[hi + 2]; out[o + 3] = 255;
