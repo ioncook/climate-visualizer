@@ -12,6 +12,8 @@ let lastQueryData = null;
 let lockedTooltipCoords = "";
 let currentBasemapId = "topo";
 let activePopups = [];
+let activeLineType = null;
+let activeLineVal = null;
 
 const COLORS = {
   1: "rgb(0, 0, 255)", 2: "rgb(0, 120, 255)", 3: "rgb(70, 170, 250)", 4: "rgb(255, 0, 0)",
@@ -37,9 +39,26 @@ const LEGENDS = {
 };
 
 const urlParams = new URLSearchParams(window.location.search);
-const initialLat = parseFloat(urlParams.get('lat')) || 20;
-const initialLng = parseFloat(urlParams.get('lng')) || 0;
-const initialZ = parseFloat(urlParams.get('z')) || 1.5;
+const LAYER_TO_CODE = { koppen: 'k', temp: 't', precip: 'p', precip_max: 'x', precip_min: 'n', none: '0' };
+const CODE_TO_LAYER = { k: 'koppen', t: 'temp', p: 'precip', x: 'precip_max', n: 'precip_min', '0': 'none' };
+const ALL_ERA_VALUES = [
+  "1901_1930", "1931_1960", "1961_1990", "1991_2020",
+  "2041_2070/ssp119", "2041_2070/ssp126", "2041_2070/ssp245", "2041_2070/ssp370", "2041_2070/ssp434", "2041_2070/ssp460", "2041_2070/ssp585",
+  "2071_2099/ssp119", "2071_2099/ssp126", "2071_2099/ssp245", "2071_2099/ssp370", "2071_2099/ssp434", "2071_2099/ssp460", "2071_2099/ssp585"
+];
+
+function decodeEraParam(val) {
+  if (!val) return null;
+  if (/^\d+$/.test(val)) return ALL_ERA_VALUES[parseInt(val, 10)] || null;
+  return val;
+}
+
+const _camParts = (urlParams.get('c') || '').split(',').map(Number);
+const initialLat = !isNaN(_camParts[0]) && urlParams.has('c') ? _camParts[0] : (parseFloat(urlParams.get('lat')) || 20);
+const initialLng = !isNaN(_camParts[1]) && urlParams.has('c') ? _camParts[1] : (parseFloat(urlParams.get('lng')) || 0);
+const initialZ = !isNaN(_camParts[2]) && urlParams.has('c') ? _camParts[2] : (parseFloat(urlParams.get('z')) || 1.5);
+const initialPitch = !isNaN(_camParts[3]) && urlParams.has('c') ? _camParts[3] : (parseFloat(urlParams.get('pitch')) || 0);
+const initialBearing = !isNaN(_camParts[4]) && urlParams.has('c') ? _camParts[4] : (parseFloat(urlParams.get('b')) || 0);
 
 const eraSelect = document.getElementById('era');
 const compareSelect = document.getElementById('compare');
@@ -48,8 +67,10 @@ const unitsSelect = document.getElementById('units');
 const opacitySlider = document.getElementById('layer-opacity');
 const projectionSelect = document.getElementById('projection');
 
-if (urlParams.get('era')) eraSelect.value = urlParams.get('era');
-if (urlParams.get('comp')) compareSelect.value = urlParams.get('comp');
+const _initEra = decodeEraParam(urlParams.get('e') || urlParams.get('era'));
+const _initComp = decodeEraParam(urlParams.get('v') || urlParams.get('comp'));
+if (_initEra) eraSelect.value = _initEra;
+if (_initComp) compareSelect.value = _initComp;
 
 const map = new maplibregl.Map({
   container: 'map',
@@ -60,6 +81,8 @@ const map = new maplibregl.Map({
   },
   center: [initialLng, initialLat],
   zoom: initialZ,
+  pitch: initialPitch,
+  bearing: initialBearing,
   maxZoom: 18,
   maxPitch: 75,
   pixelRatio: Math.min(window.devicePixelRatio, 2),
@@ -262,25 +285,7 @@ function updatePopupMarkerVisibility() {
 map.on('move', updatePopupMarkerVisibility);
 map.on('render', updatePopupMarkerVisibility);
 
-// Rotate map camera bearing when scrolling horizontally or holding Shift while scrolling (if enabled)
-map.getCanvas().addEventListener('wheel', (e) => {
-  if (!isScrollRotationEnabled()) return;
-  if (e.shiftKey) {
-    const bearing = map.getBearing();
-    map.setBearing(bearing - e.deltaY * 0.15);
-    e.preventDefault();
-    e.stopPropagation();
-  } else if (e.deltaX !== 0) {
-    const bearing = map.getBearing();
-    map.setBearing(bearing - e.deltaX * 0.15);
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  }
-}, { passive: false });
-
-// Forward wheel events from the popup to the map canvas to allow zooming/rotating when scrolling over the popup
+// Forward wheel events from the popup to the map canvas to allow zooming when scrolling over the popup
 map.getContainer().addEventListener('wheel', (e) => {
   const popup = e.target.closest('.maplibregl-popup');
   if (popup) {
@@ -315,10 +320,36 @@ const BASEMAPS = {
 };
 
 currentMonth = urlParams.get('m') || "12";
-currentLayerType = urlParams.get('layer') || 'koppen';
+currentLayerType = CODE_TO_LAYER[urlParams.get('l')] || urlParams.get('layer') || 'koppen';
 lastLatLng = (urlParams.get('plat') && urlParams.get('plng')) ?
   { lat: parseFloat(urlParams.get('plat')), lng: parseFloat(urlParams.get('plng')) } : null;
 isPopupOpen = urlParams.get('p') === '1' && lastLatLng !== null;
+
+const initialPinnedToLoad = [];
+const pinParam = urlParams.get('pin');
+if (pinParam) {
+  for (const entry of pinParam.split(';')) {
+    const parts = entry.split(',');
+    if (parts.length >= 3) {
+      const la = parseFloat(parts[0]), lo = parseFloat(parts[1]);
+      const e = decodeEraParam(parts[2]);
+      const v = parts[3] ? decodeEraParam(parts[3]) : 'none';
+      if (!isNaN(la) && !isNaN(lo) && e) {
+        initialPinnedToLoad.push({ lat: la, lng: lo, era: e, comp: v || 'none' });
+      }
+    }
+  }
+}
+
+let initialCoordLine = null;
+const clParam = urlParams.get('cl');
+if (clParam) {
+  const parts = clParam.split(',');
+  if (parts.length === 2 && (parts[0] === 'lat' || parts[0] === 'lng')) {
+    const v = parseFloat(parts[1]);
+    if (!isNaN(v)) initialCoordLine = { type: parts[0], val: v };
+  }
+}
 
 // Capture popup locations before any syncUrl() call. Startup calls updateLayers()
 // (and therefore syncUrl) before the map 'load' handler runs, and an empty
@@ -469,6 +500,8 @@ projectionSelect.addEventListener('change', () => {
     map.dragRotate.enable();
   }
   applyTerrainState();
+  if (initialPitch) map.setPitch(initialPitch);
+  if (initialBearing) map.setBearing(initialBearing);
   updateLayers();
 });
 
@@ -654,8 +687,8 @@ map.on('load', () => {
     map.dragRotate.enable();
   } else {
     map.setProjection({ type: 'mercator' });
-    map.setPitch(0);
-    map.setBearing(0);
+    if (!initialPitch) map.setPitch(0);
+    if (!initialBearing) map.setBearing(0);
     map.dragRotate.enable();
   }
 
@@ -670,17 +703,17 @@ map.on('load', () => {
     const storedHill = localStorage.getItem('climate_hillshade') === 'true';
     terrainSelect.value = storedHill ? '3d' : 'off';
   }
-  if (initialPopupsToLoad.length > 1) {
-    const multiSel = document.getElementById('multi-popup-select');
-    if (multiSel) multiSel.value = 'on';
-    localStorage.setItem('climate_multi_popup', 'on');
-  }
-  window.isInitialLoadingPopups = initialPopupsToLoad.length > 0;
+  window.isInitialLoadingPopups = initialPopupsToLoad.length > 0 || initialPinnedToLoad.length > 0;
   applyTerrainState();
+  if (initialPitch) map.setPitch(initialPitch);
+  if (initialBearing) map.setBearing(initialBearing);
   updateLayers();
-  if (initialPopupsToLoad.length > 0) {
-    isPopupOpen = true;
+  if (initialPopupsToLoad.length > 0 || initialPinnedToLoad.length > 0) {
+    isPopupOpen = initialPopupsToLoad.length > 0;
     requestAnimationFrame(async () => {
+      for (const pin of initialPinnedToLoad) {
+        await restorePinnedPopup(pin);
+      }
       for (const pt of initialPopupsToLoad) {
         await queryLocation(pt.lat, pt.lng, true);
       }
@@ -689,6 +722,9 @@ map.on('load', () => {
     });
   }
   updateBorders();
+  if (initialCoordLine) {
+    showCoordinateLine(initialCoordLine.type, initialCoordLine.val);
+  }
 });
 
 
@@ -735,28 +771,50 @@ terrainExInput.addEventListener('wheel', (e) => {
   terrainExInput.dispatchEvent(new Event('change'));
 });
 
+let pinnedPopups = [];
+
 function syncUrl() {
   if (!map) return;
   const center = map.getCenter();
-  const zoom = map.getZoom().toFixed(2);
-  const params = new URLSearchParams(window.location.search);
-  params.set('lat', center.lat.toFixed(4));
-  params.set('lng', center.lng.toFixed(4));
-  params.set('z', zoom);
-  params.set('layer', currentLayerType);
-  params.set('m', currentMonth);
-  params.set('era', eraSelect.value);
-  params.set('comp', compareSelect.value);
+  const zoom = Number(map.getZoom().toFixed(2));
+  const pitch = Math.round(map.getPitch());
+  const bearing = Math.round(((map.getBearing() % 360) + 360) % 360);
+  const params = new URLSearchParams();
+
+  let cam = `${Number(center.lat.toFixed(3))},${Number(center.lng.toFixed(3))},${zoom}`;
+  if (pitch !== 0 || bearing !== 0) {
+    cam += `,${pitch}`;
+    if (bearing !== 0) cam += `,${bearing}`;
+  }
+  params.set('c', cam);
+
+  const lCode = LAYER_TO_CODE[currentLayerType] || 'k';
+  if (lCode !== 'k') params.set('l', lCode);
+  if (String(currentMonth) !== '12') params.set('m', currentMonth);
+
+  const eIdx = ALL_ERA_VALUES.indexOf(eraSelect.value);
+  if (eIdx >= 0 && eraSelect.value !== '1991_2020') params.set('e', String(eIdx));
+  if (compareSelect.value !== 'none') {
+    const vIdx = ALL_ERA_VALUES.indexOf(compareSelect.value);
+    if (vIdx >= 0) params.set('v', String(vIdx));
+  }
 
   if (activePopups.length > 0) {
-    params.set('p', activePopups.map(item => `${item.latLng.lat.toFixed(4)},${item.latLng.lng.toFixed(4)}`).join(';'));
-    params.delete('plat');
-    params.delete('plng');
-  } else if (!window.isInitialLoadingPopups) {
-    params.delete('plat');
-    params.delete('plng');
-    params.delete('p');
+    params.set('p', activePopups.map(item => `${Number(item.latLng.lat.toFixed(3))},${Number(item.latLng.lng.toFixed(3))}`).join(';'));
   }
+
+  if (pinnedPopups.length > 0) {
+    params.set('pin', pinnedPopups.map(pp => {
+      const pe = ALL_ERA_VALUES.indexOf(pp.era);
+      const pv = pp.comp && pp.comp !== 'none' ? ALL_ERA_VALUES.indexOf(pp.comp) : -1;
+      return `${Number(pp.lat.toFixed(3))},${Number(pp.lng.toFixed(3))},${pe >= 0 ? pe : pp.era}${pv >= 0 ? ',' + pv : ''}`;
+    }).join(';'));
+  }
+
+  if (activeLineType && activeLineVal !== null) {
+    params.set('cl', `${activeLineType},${Number(activeLineVal.toFixed(3))}`);
+  }
+
   window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
 }
 
@@ -1180,11 +1238,11 @@ function populateHiddenFutureOptions(selectEl) {
 
 function initCascadingEraDropdown(selectEl, otherSelectEl, wrapId, btnId, menuId, includeNone, urlParamKey) {
   populateHiddenFutureOptions(selectEl);
-  if (urlParamKey && urlParams.get(urlParamKey)) {
-    const uv = urlParams.get(urlParamKey);
-    if (Array.from(selectEl.options).some(o => o.value === uv)) {
-      selectEl.value = uv;
-    }
+  const shortKey = urlParamKey === 'era' ? 'e' : 'v';
+  const rawUrlVal = urlParams.get(shortKey) || (urlParamKey ? urlParams.get(urlParamKey) : null);
+  const uv = decodeEraParam(rawUrlVal);
+  if (uv && Array.from(selectEl.options).some(o => o.value === uv)) {
+    selectEl.value = uv;
   }
   const wrap = document.getElementById(wrapId);
   const btn = document.getElementById(btnId);
@@ -1455,6 +1513,14 @@ if (window.innerWidth >= 600) {
     clearTimeout(syncUrlTimeout);
     syncUrlTimeout = setTimeout(syncUrl, 150);
   });
+  map.on('pitchend', () => {
+    clearTimeout(syncUrlTimeout);
+    syncUrlTimeout = setTimeout(syncUrl, 150);
+  });
+  map.on('rotateend', () => {
+    clearTimeout(syncUrlTimeout);
+    syncUrlTimeout = setTimeout(syncUrl, 150);
+  });
 }
 
 map.on('popupopen', () => {
@@ -1707,13 +1773,6 @@ function loadStoredSettings() {
 
   const storedExag = localStorage.getItem('climate_exaggeration');
   if (storedExag) document.getElementById('terrain-exaggeration').value = storedExag;
-  const storedMultiPopup = localStorage.getItem('climate_multi_popup') || 'off';
-  const multiPopupSelect = document.getElementById('multi-popup-select');
-  if (multiPopupSelect) multiPopupSelect.value = storedMultiPopup;
-
-  const storedScrollRot = localStorage.getItem('climate_scroll_rotation') || 'off';
-  const scrollRotSelect = document.getElementById('scroll-rotation-select');
-  if (scrollRotSelect) scrollRotSelect.value = storedScrollRot;
 }
 
 const themeSelect = document.getElementById('theme');
@@ -1724,43 +1783,6 @@ themeSelect.addEventListener('change', () => {
   localStorage.setItem('climate_theme', val);
   updateAllPopups();
 });
-
-function isMultiPopupEnabled() {
-  if (window.innerWidth < 600) return false;
-  const select = document.getElementById('multi-popup-select');
-  return select ? select.value === 'on' : (localStorage.getItem('climate_multi_popup') === 'on');
-}
-
-function isScrollRotationEnabled() {
-  const select = document.getElementById('scroll-rotation-select');
-  return select ? select.value === 'on' : (localStorage.getItem('climate_scroll_rotation') === 'on');
-}
-
-const scrollRotationSelect = document.getElementById('scroll-rotation-select');
-if (scrollRotationSelect) {
-  scrollRotationSelect.addEventListener('change', () => {
-    localStorage.setItem('climate_scroll_rotation', scrollRotationSelect.value);
-  });
-}
-
-const multiPopupSelect = document.getElementById('multi-popup-select');
-if (multiPopupSelect) {
-  multiPopupSelect.addEventListener('change', () => {
-    localStorage.setItem('climate_multi_popup', multiPopupSelect.value);
-    if (multiPopupSelect.value === 'off' && activePopups.length > 1) {
-      const keepItem = activePopups[activePopups.length - 1];
-      const toRemove = activePopups.slice(0, -1);
-      toRemove.forEach(p => {
-        if (p.popup) p.popup.remove();
-        if (p.marker) p.marker.remove();
-      });
-      activePopups = [keepItem];
-      window.currentPopup = keepItem.popup;
-      syncUrl();
-      updatePopupMarkerVisibility();
-    }
-  });
-}
 
 
 window.setLayer = (type, month) => {
@@ -1791,8 +1813,6 @@ makeSelectScrollable(projectionSelect);
 makeSelectScrollable(document.getElementById('terrain-select'));
 const bordersSelect = document.getElementById('borders-select');
 if (bordersSelect) makeSelectScrollable(bordersSelect);
-if (multiPopupSelect) makeSelectScrollable(multiPopupSelect);
-if (scrollRotationSelect) makeSelectScrollable(scrollRotationSelect);
 
 document.getElementById('status').innerText = "Click map to load high-res climate data";
 
@@ -2004,7 +2024,123 @@ function setupMobilePullDown(popup, popupEl) {
   popupEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
 }
 
-function buildPopupHtml(item) {
+let _pinIdCounter = 0;
+function buildPinButtonHtml(isPinned, pinId = 0) {
+  const onclick = isPinned
+    ? `event.stopPropagation(); window.unpinPopup(${pinId});`
+    : `event.stopPropagation(); window.pinActivePopup();`;
+  const title = isPinned ? 'Unpin & remove' : 'Pin popup to top-left';
+  return `<button type="button" class="popup-pin-btn${isPinned ? ' pinned' : ''}" title="${title}" onclick="${onclick}">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 17v5"></path>
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+    </svg>
+  </button>`;
+}
+
+window.unpinPopup = function(pinId) {
+  const idx = pinnedPopups.findIndex(p => p.id === pinId);
+  if (idx !== -1) {
+    if (pinnedPopups[idx].card) pinnedPopups[idx].card.remove();
+    pinnedPopups.splice(idx, 1);
+    syncUrl();
+  }
+};
+
+window.setLayerForPinned = function(era, comp, type, month) {
+  if (era && eraSelect.value !== era) {
+    eraSelect.value = era;
+    eraSelect.dispatchEvent(new Event('change'));
+  }
+  const targetComp = comp || 'none';
+  if (compareSelect.value !== targetComp) {
+    compareSelect.value = targetComp;
+    compareSelect.dispatchEvent(new Event('change'));
+  }
+  setLayer(type, month);
+};
+
+function appendPinnedCard(item) {
+  const container = document.getElementById('pinned-popups-container');
+  if (!item || !container) return;
+  const pinId = ++_pinIdCounter;
+  const card = document.createElement('div');
+  card.className = 'pinned-popup-card';
+  const era = item.queryData.era;
+  const comp = item.queryData.compareEra || 'none';
+  // Rewrite setLayer(...) clicks inside pinned cards to also switch to this card's era/compare set
+  const rawHtml = buildPopupHtml(item, true, pinId);
+  card.innerHTML = rawHtml.replace(/setLayer\(/g, `window.setLayerForPinned('${era}','${comp}',`);
+  container.appendChild(card);
+  pinnedPopups.push({
+    id: pinId,
+    lat: item.latLng.lat,
+    lng: item.latLng.lng,
+    era,
+    comp,
+    card
+  });
+}
+
+window.pinActivePopup = function() {
+  if (window.innerWidth < 600 || activePopups.length === 0) return;
+  const item = activePopups[activePopups.length - 1];
+  if (!item) return;
+  appendPinnedCard(item);
+  syncUrl();
+};
+
+async function restorePinnedPopup(pin) {
+  if (window.innerWidth < 600) return;
+  const prevEra = eraSelect.value, prevComp = compareSelect.value;
+  const wrappedLng = ((pin.lng + 180) % 360 + 360) % 360 - 180;
+  const clampedLat = Math.max(-89.9, Math.min(89.9, pin.lat));
+  let era1 = pin.era, era2 = pin.comp || 'none';
+  if (era2 !== 'none' && getEraSortKey(era1) > getEraSortKey(era2)) [era1, era2] = [era2, era1];
+  const isComp = era2 !== 'none' && era1 !== era2;
+
+  const map_size = 256 * Math.pow(2, 7);
+  const x_norm = (wrappedLng + 180) / 360;
+  const y_norm = 0.5 - (Math.log(Math.tan(Math.PI / 4 + (clampedLat * Math.PI / 180) / 2)) / (2 * Math.PI));
+  const px = Math.floor(x_norm * map_size), py = Math.floor(y_norm * map_size);
+  if (py < 0 || py >= map_size) return;
+  const tileX = Math.floor(px / 256), tileY = Math.floor(py / 256);
+  const pixelX = px % 256, pixelY = py % 256;
+  const pixel_lon = 360 * ((px / map_size) - 0.5);
+  const pixel_lat = 90 - 360 * Math.atan(Math.exp(-(0.5 - (py / map_size)) * 2 * Math.PI)) / Math.PI;
+  const gridY = Math.min(1799, Math.max(0, Math.floor((90 - pixel_lat) / 180 * 1800)));
+  const gridX = (Math.floor((pixel_lon + 180) / 360 * 3600) % 3600 + 3600) % 3600;
+  const cy = Math.floor(gridY / 100), cx = Math.floor(gridX / 100);
+
+  const [rle1, rle2, chunk1, chunk2, elevMeters] = await Promise.all([
+    fetchJson(`${era1}/koppen_rle/7/${tileX}/${tileY}.json`),
+    isComp ? fetchJson(`${era2}/koppen_rle/7/${tileX}/${tileY}.json`) : Promise.resolve(null),
+    loadPopupChunk(era1, cy, cx),
+    isComp ? loadPopupChunk(era2, cy, cx) : Promise.resolve(null),
+    fetchElevationMeters(clampedLat, wrappedLng)
+  ]);
+  const kid1 = decodeRle(rle1, pixelX, pixelY);
+  const kid2 = isComp ? decodeRle(rle2, pixelX, pixelY) : 0;
+  const d1_raw = chunk1 ? samplePopupChunk(chunk1, gridY, gridX) : null;
+  const d2_raw = (isComp && chunk2) ? samplePopupChunk(chunk2, gridY, gridX) : null;
+  if (!kid1 || !d1_raw) return;
+
+  const item = {
+    latLng: { lat: clampedLat, lng: wrappedLng },
+    lockedTooltipCoords: buildCoordsHtml(clampedLat, wrappedLng),
+    queryData: {
+      d1: { i: kid1, t: d1_raw.t, p: d1_raw.p },
+      d2: (isComp && d2_raw) ? { i: kid2 || kid1, t: d2_raw.t, p: d2_raw.p } : null,
+      isCompare: isComp && d2_raw,
+      era: pin.era,
+      compareEra: pin.comp || 'none',
+      elevation: elevMeters !== null && !isNaN(elevMeters) ? elevMeters : null
+    }
+  };
+  appendPinnedCard(item);
+}
+
+function buildPopupHtml(item, isPinned = false, pinId = 0) {
   const { d1, d2, isCompare, era, compareEra } = item.queryData;
   const latlng = item.latLng;
   const tre = getTrewartha(d1.t, d1.p, latlng.lat);
@@ -2035,15 +2171,18 @@ function buildPopupHtml(item) {
             <span style="display: inline-flex; align-items: center; margin: 0 3px; color: var(--text-dim); font-size: 18px; line-height: 1; transform: translateY(-1px);">&rarr;</span>
             <span style="background:${COLORS[d2.i]}; color:#000; padding:1.5px 8px; border-radius:3px; font-size: 14px; line-height: 1.2; text-decoration: underline;">${info2[0]}</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--text-dim); line-height: 1.2; margin-top: 3px; padding-left: 6px;">
+          <div style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--text-dim); line-height: 1.2; margin-top: 3px;">
+            ${!isMobile ? buildPinButtonHtml(isPinned, pinId) : ''}
             <span>${tre.code}</span>
             <span style="display: inline-flex; align-items: center; font-size: 13px; line-height: 1; transform: translateY(-2px);">&rarr;</span>
             <span>${tre2.code}</span>
           </div>
         </div>
-        <div class="popup-header-right">
-          ${coordHtml}
-          <div>Elev: ${formatElevation(item.queryData.elevation, isMetric)}</div>
+        <div class="popup-header-right-wrap">
+          <div class="popup-header-right">
+            ${coordHtml}
+            <div>Elev: ${formatElevation(item.queryData.elevation, isMetric)}</div>
+          </div>
         </div>
       </div>`;
   } else {
@@ -2054,13 +2193,16 @@ function buildPopupHtml(item) {
              <span style="background:${COLORS[d1.i]}; color:#000; padding:1px 6px; border-radius:3px; text-decoration: underline; cursor: pointer;" onclick="event.stopPropagation(); setLayer('koppen')">${info1[0]}</span>
              <span style="margin-top: 1px; cursor: pointer;" onclick="event.stopPropagation(); setLayer('koppen')">${info1[1]}</span>
            </div>
-           <div style="font-size: 10px; color: var(--text-dim);">
-             ${tre.code} - <span style="color:${getTempColor(tre.minT)}">${tre.coldDesc}</span> <span style="color:var(--text-dim);">(${tre.coldMonth})</span> to <span style="color:${getTempColor(tre.maxT)}">${tre.warmDesc}</span> <span style="color:var(--text-dim);">(${tre.warmMonth})</span>
+           <div style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--text-dim);">
+             ${!isMobile ? buildPinButtonHtml(isPinned, pinId) : ''}
+             <span>${tre.code} - <span style="color:${getTempColor(tre.minT)}">${tre.coldDesc}</span> <span style="color:var(--text-dim);">(${tre.coldMonth})</span> to <span style="color:${getTempColor(tre.maxT)}">${tre.warmDesc}</span> <span style="color:var(--text-dim);">(${tre.warmMonth})</span></span>
            </div>
         </div>
-        <div class="popup-header-right">
-          ${coordHtml}
-          <div>Elev: ${formatElevation(item.queryData.elevation, isMetric)}</div>
+        <div class="popup-header-right-wrap">
+          <div class="popup-header-right">
+            ${coordHtml}
+            <div>Elev: ${formatElevation(item.queryData.elevation, isMetric)}</div>
+          </div>
         </div>
       </div>`;
   }
@@ -2162,6 +2304,14 @@ function buildPopupHtml(item) {
       </table>
     `;
   }
+  if (isPinned) {
+    let e1 = era, e2 = compareEra || 'none';
+    if (e2 !== 'none' && getEraSortKey(e1) > getEraSortKey(e2)) [e1, e2] = [e2, e1];
+    const eraFooter = (isCompare && e2 !== 'none')
+      ? `<span>${formatEraLabel(e1, true)}</span><span style="display:inline-flex; align-items:center; line-height:1; transform:translateY(-1px);">&rarr;</span><span>${formatEraLabel(e2, true)}</span>`
+      : `<span>${formatEraLabel(e1, true)}</span>`;
+    html += `<div style="display:flex; justify-content:flex-end; align-items:center; gap:3px; font-size:9.5px; line-height:1.1; color:var(--text-dim); margin-top:2px; opacity:0.8;">${eraFooter}</div>`;
+  }
   html += `</div>`;
   return html;
 }
@@ -2184,16 +2334,13 @@ function fitMobilePopupTable(popup) {
 
 function showPopupForItem(item) {
   const isMobile = window.innerWidth < 600;
-  const multiEnabled = isMultiPopupEnabled();
   const html = buildPopupHtml(item);
 
   if (item.popup && item.popup.isOpen()) {
     item.popup.setLngLat([item.latLng.lng, item.latLng.lat]).setHTML(html);
     if (isMobile) fitMobilePopupTable(item.popup);
   } else {
-    if (!multiEnabled) {
-      clearAllPopups();
-    }
+    clearAllPopups();
 
     const popup = new maplibregl.Popup({
       maxWidth: '580px',
@@ -2516,11 +2663,7 @@ async function queryLocation(lat, lng, isRefresh = false, isClick = false, exist
 
     let item = existingItem;
     if (!item) {
-      if (isMultiPopupEnabled()) {
-        item = activePopups.find(p => Math.abs(p.latLng.lat - clampedLat) < 0.001 && Math.abs(p.latLng.lng - wrappedLng) < 0.001);
-      } else {
-        item = activePopups[0];
-      }
+      item = activePopups[0];
     }
 
     if (item) {
@@ -2705,12 +2848,10 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-let activeLineType = null;
-let activeLineVal = null;
-
 function showCoordinateLine(type, val) {
   activeLineType = type;
   activeLineVal = val;
+  syncUrl();
   
   let features = [];
   if (type === 'lat') {
@@ -2806,6 +2947,7 @@ function showCoordinateLine(type, val) {
 function hideCoordinateLine() {
   activeLineType = null;
   activeLineVal = null;
+  syncUrl();
   const source = map.getSource('coordinate-line-source');
   if (source) {
     source.setData({

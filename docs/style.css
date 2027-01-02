@@ -693,13 +693,74 @@ body.nav-nw .maplibregl-canvas {
   text-align: right;
   font-size: 11px;
   color: var(--text-dim);
-  margin-left: auto;
   line-height: 1.15;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-self: center;
   gap: 1.5px;
+}
+
+.popup-header-right-wrap {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.popup-pin-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  opacity: 0.7;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+
+.popup-pin-btn:hover {
+  opacity: 1;
+  color: var(--text);
+  background: var(--btn-bg);
+}
+
+.popup-pin-btn.pinned {
+  opacity: 1;
+  color: var(--text);
+}
+
+#pinned-popups-container {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 2500;
+  pointer-events: none;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+#pinned-popups-container::-webkit-scrollbar {
+  display: none;
+}
+
+.pinned-popup-card {
+  pointer-events: auto;
+  background: var(--panel-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 10px 5px 10px;
+  width: max-content;
+  max-width: 580px;
 }
 
 /* MOBILE OVERRIDES */
@@ -766,7 +827,8 @@ body.nav-nw .maplibregl-canvas {
     right: 0;
   }
 
-  #scroll-rotation-row {
+  #pinned-popups-container,
+  .popup-pin-btn {
     display: none !important;
   }
 

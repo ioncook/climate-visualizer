@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="preconnect" href="https://s3.amazonaws.com" crossorigin />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="style.css?v=16" />
+  <link rel="stylesheet" href="style.css?v=17" />
 </head>
 
 <body>
@@ -158,26 +158,13 @@
               <option value="state">Subnational</option>
             </select>
           </div>
-          <div class="setting-row" id="multi-popup-row">
-            <span>Multiple Popups</span>
-            <select id="multi-popup-select">
-              <option value="off" selected>Off</option>
-              <option value="on">On</option>
-            </select>
-          </div>
-          <div class="setting-row" id="scroll-rotation-row">
-            <span>Side-scroll Rotation</span>
-            <select id="scroll-rotation-select">
-              <option value="off" selected>Off</option>
-              <option value="on">On</option>
-            </select>
-          </div>
         </div>
       </div>
     </div>
   </div>
 
   <div id="map" style="position: relative;">
+    <div id="pinned-popups-container"></div>
     <div class="legend-container">
       <div id="layer-title">Köppen Classification</div>
       <div id="legend-content" class="legend-bar">
@@ -195,7 +182,7 @@
   </div>
 
   <script defer src="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.js"></script>
-  <script defer src="app.js?v=32"></script>
+  <script defer src="app.js?v=34"></script>
 </body>
 
 </html>
